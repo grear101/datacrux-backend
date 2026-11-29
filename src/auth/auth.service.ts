@@ -24,6 +24,14 @@ export class AuthService {
       throw new UnauthorizedException('Invalid email or password.');
     }
 
+    // Checked only after the password is confirmed correct - so a wrong
+    // password never reveals whether a disabled account exists, but the
+    // real account holder gets a clear, honest reason instead of being
+    // left thinking they mistyped their password.
+    if (!admin.active) {
+      throw new UnauthorizedException('This account has been disabled.');
+    }
+
     await this.prisma.adminUser.update({
       where: { id: admin.id },
       data: { lastLoginAt: new Date() },

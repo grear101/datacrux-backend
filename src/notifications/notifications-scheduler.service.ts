@@ -3,9 +3,11 @@ import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from './notifications.service';
 import { startOfMonthLagos } from '../common/subscription.util';
+import { summarizeTranscript } from './transcript-summary.util';
 
-const USAGE_THRESHOLDS = [100, 80] as const; // check 100 first - if it's hit, 80 is redundant for this run
+const USAGE_THRESHOLDS = [100, 80] as const;
 const LAGOS_OFFSET_MS = 60 * 60 * 1000;
+const MIN_MESSAGES_FOR_RECOVERY = 3; // filters out a one-word "hi" and nothing else
 
 @Injectable()
 export class NotificationsSchedulerService {
@@ -16,13 +18,9 @@ export class NotificationsSchedulerService {
     private readonly notificationsService: NotificationsService,
   ) {}
 
-  // Runs once a day at 8am Nigerian time. This is the only thing in the
-  // whole app that runs on a timer rather than in response to a request -
-  // everything else only ever happens because a customer or an admin did
-  // something.
   @Cron('0 8 * * *', { name: 'daily-notifications-check', timeZone: 'Africa/Lagos' })
   async runDailyChecks() {
-    this.logger.log('Running daily usage/trial/booking notification check...');
+    this.logger.log('Running daily usage/trial/booking/recovery notification check...');
     const clients = await this.eligibleClients();
 
     for (const client of clients) {
@@ -40,10 +38,15 @@ export class NotificationsSchedulerService {
       this.logger.warn(`Booking reminder check failed: ${(err as Error).message}`);
     }
 
+    try {
+      await this.checkAbandonedConversations();
+    } catch (err) {
+      this.logger.warn(`Abandoned conversation check failed: ${(err as Error).message}`);
+    }
+
     this.logger.log(`Daily notification check complete (${clients.length} businesses checked).`);
   }
 
-  /** Every business that isn't suspended and isn't the Datacrux team's own internal account. */
   private eligibleClients() {
     return this.prisma.client.findMany({
       where: {
@@ -112,18 +115,11 @@ export class NotificationsSchedulerService {
     }
   }
 
-  /**
-   * Finds confirmed service orders scheduled for "tomorrow" (calendar day,
-   * Lagos time) and reminds the business once each, regardless of plan/
-   * subscription status - a business that's paid for a real booking
-   * should always get reminded about it, even if e.g. mid-trial-expiry.
-   */
   private async checkUpcomingBookings() {
     const now = new Date();
     const lagosNow = new Date(now.getTime() + LAGOS_OFFSET_MS);
     const tomorrowLagos = new Date(Date.UTC(lagosNow.getUTCFullYear(), lagosNow.getUTCMonth(), lagosNow.getUTCDate() + 1));
     const dayAfterLagos = new Date(Date.UTC(lagosNow.getUTCFullYear(), lagosNow.getUTCMonth(), lagosNow.getUTCDate() + 2));
-    // Convert that Lagos-midnight boundary back to the equivalent real UTC instant.
     const windowStart = new Date(tomorrowLagos.getTime() - LAGOS_OFFSET_MS);
     const windowEnd = new Date(dayAfterLagos.getTime() - LAGOS_OFFSET_MS);
 
@@ -152,6 +148,74 @@ export class NotificationsSchedulerService {
     }
   }
 
+  /**
+   * Finds yesterday's conversations (Lagos calendar day) that showed real
+   * engagement but never turned into an order, and sends ONE batched
+   * email per business listing all of them - never one email per stalled
+   * conversation.
+   */
+  private async checkAbandonedConversations() {
+    const now = new Date();
+    const lagosNow = new Date(now.getTime() + LAGOS_OFFSET_MS);
+    const todayLagos = new Date(Date.UTC(lagosNow.getUTCFullYear(), lagosNow.getUTCMonth(), lagosNow.getUTCDate()));
+    const yesterdayLagos = new Date(Date.UTC(lagosNow.getUTCFullYear(), lagosNow.getUTCMonth(), lagosNow.getUTCDate() - 1));
+    const windowStart = new Date(yesterdayLagos.getTime() - LAGOS_OFFSET_MS);
+    const windowEnd = new Date(todayLagos.getTime() - LAGOS_OFFSET_MS);
+
+    const candidates = await this.prisma.conversation.findMany({
+      where: {
+        status: 'active', // never completed an order, and hasn't hit the message cap either
+        messageCount: { gte: MIN_MESSAGES_FOR_RECOVERY },
+        createdAt: { gte: windowStart, lt: windowEnd },
+        client: { subscription: { not: 'suspended' }, OR: [{ plan: null }, { plan: { not: 'internal' } }] },
+      },
+      select: { id: true, clientId: true, transcript: true, createdAt: true },
+    });
+
+    const byClient = new Map<string, typeof candidates>();
+    for (const convo of candidates) {
+      const list = byClient.get(convo.clientId) ?? [];
+      list.push(convo);
+      byClient.set(convo.clientId, list);
+    }
+
+    for (const [clientId, conversations] of byClient) {
+      const items: {
+        conversationId: string;
+        productName: string | null;
+        phone: string | null;
+        lastCustomerMessage: string | null;
+        createdAt: Date;
+      }[] = [];
+
+      for (const convo of conversations) {
+        if (await this.alreadyLogged(clientId, 'abandoned_recovery', convo.id)) {
+          continue;
+        }
+        const summary = summarizeTranscript(convo.transcript);
+        let productName: string | null = null;
+        if (summary.productId) {
+          const product = await this.prisma.product.findUnique({ where: { id: summary.productId }, select: { name: true } });
+          productName = product?.name ?? null;
+        }
+        items.push({
+          conversationId: convo.id,
+          productName,
+          phone: summary.phone,
+          lastCustomerMessage: summary.lastCustomerMessage,
+          createdAt: convo.createdAt,
+        });
+      }
+
+      if (items.length === 0) continue;
+
+      await this.notificationsService.notifyAbandonedConversations(clientId, items);
+      for (const item of items) {
+        await this.logSent(clientId, 'abandoned_recovery', item.conversationId);
+      }
+    }
+  }
+
   private async alreadyLogged(clientId: string, type: string, periodKey: string) {
     const existing = await this.prisma.notificationLog.findUnique({
       where: { clientId_type_periodKey: { clientId, type, periodKey } },
@@ -163,8 +227,7 @@ export class NotificationsSchedulerService {
     try {
       await this.prisma.notificationLog.create({ data: { clientId, type, periodKey } });
     } catch {
-      // Already logged by a near-simultaneous run - fine, the email
-      // itself already went out at most once either way.
+      // Already logged by a near-simultaneous run - fine either way.
     }
   }
 }

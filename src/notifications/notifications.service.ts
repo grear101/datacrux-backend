@@ -110,12 +110,6 @@ export class NotificationsService {
     await this.sendToClientAdminsAndTeam(clientId, subject, html);
   }
 
-  /**
-   * A reminder TO THE BUSINESS (not the customer - AMARA never collects a
-   * customer email, and there's no automated WhatsApp sending, only a
-   * human-tapped link) that a service is scheduled for tomorrow, so
-   * nothing gets forgotten.
-   */
   async notifyUpcomingBooking(
     clientId: string,
     details: {
@@ -144,6 +138,53 @@ export class NotificationsService {
         <li><strong>When:</strong> ${when}</li>
       </ul>
       <p style="color:#888;font-size:12px">Order ID: ${details.orderId}</p>
+    `;
+    await this.sendToClientAdmins(clientId, subject, html);
+  }
+
+  /**
+   * One batched email per business per day, listing every conversation
+   * that showed real engagement (a product discussed, maybe even a phone
+   * number given) but never turned into an order. This is the one place
+   * a phone number collected mid-chat but never saved to an order still
+   * has value - it's the only way to actually follow up.
+   */
+  async notifyAbandonedConversations(
+    clientId: string,
+    items: {
+      conversationId: string;
+      productName: string | null;
+      phone: string | null;
+      lastCustomerMessage: string | null;
+      createdAt: Date;
+    }[],
+  ) {
+    if (items.length === 0) return;
+
+    const rows = items
+      .map(
+        (item) => `
+        <tr>
+          <td style="padding:6px 10px;border-bottom:1px solid #eee;">${item.productName ?? '—'}</td>
+          <td style="padding:6px 10px;border-bottom:1px solid #eee;">${item.phone ?? 'Not given'}</td>
+          <td style="padding:6px 10px;border-bottom:1px solid #eee;">${item.lastCustomerMessage ?? '—'}</td>
+        </tr>`,
+      )
+      .join('');
+
+    const subject = `${items.length} customer${items.length === 1 ? '' : 's'} didn't finish their order yesterday`;
+    const html = `
+      <p>These conversations showed real interest yesterday but didn't turn into an order. Worth a follow-up where a phone number was given.</p>
+      <table style="border-collapse:collapse;width:100%;font-size:13px;">
+        <thead>
+          <tr>
+            <th style="text-align:left;padding:6px 10px;border-bottom:2px solid #ccc;">Product</th>
+            <th style="text-align:left;padding:6px 10px;border-bottom:2px solid #ccc;">Phone</th>
+            <th style="text-align:left;padding:6px 10px;border-bottom:2px solid #ccc;">Last message</th>
+          </tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table>
     `;
     await this.sendToClientAdmins(clientId, subject, html);
   }

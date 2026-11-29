@@ -21,6 +21,8 @@ import { HandoversModule } from './handovers/handovers.module';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { PlatformModule } from './platform/platform.module';
 import { StorefrontModule } from './storefront/storefront.module';
+import { TeamModule } from './team/team.module';
+import { PlatformStaffModule } from './platform-staff/platform-staff.module';
 
 @Module({
   imports: [
@@ -48,6 +50,8 @@ import { StorefrontModule } from './storefront/storefront.module';
     AnalyticsModule,
     PlatformModule,
     StorefrontModule,
+    TeamModule,
+    PlatformStaffModule,
   ],
   controllers: [AppController],
   providers: [
