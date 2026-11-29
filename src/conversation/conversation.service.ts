@@ -7,12 +7,13 @@ import { CustomersService } from '../customers/customers.service';
 import { HandoversService } from '../handovers/handovers.service';
 import { ProductsService } from '../products/products.service';
 import { ClientsService } from '../clients/clients.service';
+import { ApplicationsService } from '../applications/applications.service';
 import { ChatMessage } from '../ai/ai.types';
 import { startOfMonthLagos, unavailableBody } from '../common/subscription.util';
 
-const MAX_TOOL_LOOPS = 4; // safety cap so a confused model can't loop forever
-const MAX_MESSAGES_PER_CONVERSATION = 40; // caps a single runaway session
-const STALE_CONVERSATION_HOURS = 24; // a session this old can't be resumed - start a new one instead
+const MAX_TOOL_LOOPS = 4;
+const MAX_MESSAGES_PER_CONVERSATION = 40;
+const STALE_CONVERSATION_HOURS = 24;
 
 const ORDER_CLOSING_MESSAGE =
   "Thanks for patronising us! Your order is confirmed - tap the button below to send your details via WhatsApp so the team can follow up.";
@@ -34,6 +35,7 @@ export class ConversationService {
     private readonly handoversService: HandoversService,
     private readonly productsService: ProductsService,
     private readonly clientsService: ClientsService,
+    private readonly applicationsService: ApplicationsService,
   ) {}
 
   async sendMessage(params: {
@@ -230,6 +232,15 @@ export class ConversationService {
         customerName: block.input.customerName,
         customerPhone: block.input.customerPhone,
       });
+    }
+
+    if (block.name === 'get_application_form') {
+      const form = await this.applicationsService.getFormForAi(clientId);
+      return form ?? { configured: false };
+    }
+
+    if (block.name === 'submit_application') {
+      return this.applicationsService.submitApplication(clientId, conversationId, block.input.answers ?? {});
     }
 
     return { error: `Unknown tool: ${block.name}` };

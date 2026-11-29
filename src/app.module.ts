@@ -23,6 +23,7 @@ import { PlatformModule } from './platform/platform.module';
 import { StorefrontModule } from './storefront/storefront.module';
 import { TeamModule } from './team/team.module';
 import { PlatformStaffModule } from './platform-staff/platform-staff.module';
+import { ApplicationsModule } from './applications/applications.module';
 
 @Module({
   imports: [
@@ -52,6 +53,7 @@ import { PlatformStaffModule } from './platform-staff/platform-staff.module';
     StorefrontModule,
     TeamModule,
     PlatformStaffModule,
+    ApplicationsModule,
   ],
   controllers: [AppController],
   providers: [

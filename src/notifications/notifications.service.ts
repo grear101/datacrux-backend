@@ -189,6 +189,26 @@ export class NotificationsService {
     await this.sendToClientAdmins(clientId, subject, html);
   }
 
+  async notifyNewApplication(
+    clientId: string,
+    details: {
+      submissionId: string;
+      formTitle: string;
+      answers: { label: string; value: string }[];
+    },
+  ) {
+    const rows = details.answers
+      .map((a) => `<li><strong>${a.label}:</strong> ${a.value}</li>`)
+      .join('');
+    const subject = `New application: ${details.formTitle}`;
+    const html = `
+      <p>A new application just came in via AMARA.</p>
+      <ul>${rows}</ul>
+      <p style="color:#888;font-size:12px">Submission ID: ${details.submissionId}</p>
+    `;
+    await this.sendToClientAdmins(clientId, subject, html);
+  }
+
   private async sendToClientAdmins(clientId: string, subject: string, html: string) {
     try {
       const admins = await this.prisma.adminUser.findMany({

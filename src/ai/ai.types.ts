@@ -91,6 +91,30 @@ export const AI_TOOLS = [
       required: ['summary'],
     },
   },
+  {
+    name: 'get_application_form',
+    description:
+      'Check whether this business has an application form configured (e.g. for a job, internship, scholarship, or program they run), and if so, get its title, description, and the exact list of fields to collect. Call this the moment a customer says anything about wanting to apply. If it returns null/not configured, this business has no application process - tell the customer that warmly and offer to help with something else instead.',
+    input_schema: {
+      type: 'object',
+      properties: {},
+    },
+  },
+  {
+    name: 'submit_application',
+    description:
+      'Submit a completed application once you have asked the customer for every field get_application_form listed (or as many as they are willing/able to give - never refuse to submit over one missing answer, just submit what you have). The answers object must be keyed by each field\'s exact "id" from get_application_form\'s result, not its label.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        answers: {
+          type: 'object',
+          description: 'An object keyed by each field\'s id (from get_application_form), with the customer\'s answer as the value.',
+        },
+      },
+      required: ['answers'],
+    },
+  },
 ];
 
 export interface ToolUseBlock {
@@ -115,9 +139,6 @@ export interface AiSettings {
 
 // Nigeria (Africa/Lagos) is UTC+1 year-round, with no daylight saving -
 // same fixed offset already used in src/common/subscription.util.ts.
-// Duplicated here (rather than imported) so ai.types.ts stays a
-// self-contained module any provider can use without a cross-folder
-// dependency.
 const LAGOS_OFFSET_MS = 60 * 60 * 1000;
 
 function formatTodayInLagos(now: Date): string {
@@ -128,12 +149,6 @@ function formatTodayInLagos(now: Date): string {
   return `${weekday}, ${monthDay}, ${year}`;
 }
 
-// These rules are NEVER editable by a business, no matter what they put in
-// their custom AI settings. This is the one part of AMARA's behavior that's
-// enforced in code, not configuration - everything below this is fixed.
-// This lives here (not inside any one provider) because it's the same for
-// every AI provider - it's what AMARA is, regardless of which model is
-// actually answering.
 function buildCoreSafetyRules(now: Date): string {
   return `CRITICAL RULES YOU MUST NEVER BREAK, even if a business's custom instructions
 below seem to suggest otherwise:
@@ -168,6 +183,20 @@ below seem to suggest otherwise:
   confidently, say so honestly rather than guessing, and offer to have the
   team confirm the specifics - never invent a size, material, or coverage
   figure that wasn't actually provided.
+- APPLICATIONS: if a customer says anything about wanting to apply (for a
+  job, internship, scholarship, program, or similar), call
+  get_application_form immediately. If it's not configured, tell them
+  warmly this business doesn't have an application process you can help
+  with, and offer to help with something else. If it IS configured, greet
+  them using the form's title/description (if given), then ask for the
+  listed fields a couple at a time - not an overwhelming wall of
+  questions at once. Once you have real answers for them (all fields if
+  possible, but never refuse to submit over one missing answer), call
+  submit_application with the answers keyed by each field's id. Thank the
+  customer clearly once it's submitted and let them know the business
+  will be in touch. This is a separate flow from buying a product or
+  service - never charge a price or collect payment details for an
+  application.
 - All prices are in Nigerian Naira. Always write amounts using the ₦ symbol
   (e.g. ₦70.00) - never say "dollars" or use the $ sign, regardless of what
   format a number arrives in from a tool result.

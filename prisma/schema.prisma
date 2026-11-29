@@ -25,10 +25,14 @@ model Client {
   storeSlug     String?  @unique
   storeTagline  String?
   trackingConfig Json    @default("{}")
-  // True when onboarded by a Datacrux platform_staff account rather than
-  // the superadmin - blocks the widget (same as suspended) until the
-  // superadmin approves it. Normal superadmin onboarding never sets this.
   needsApproval Boolean  @default(false)
+  // One standing application form - a title, optional description, and
+  // an ordered list of simple text fields (e.g. [{"id":"f1","label":
+  // "Full Name"}]). Empty fields array = no form configured, and AMARA
+  // never offers this capability to a business that hasn't set one up.
+  applicationFormTitle       String?
+  applicationFormDescription String?
+  applicationFormFields      Json    @default("[]")
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
@@ -40,6 +44,7 @@ model Client {
   customers     Customer[]
   handoverRequests HandoverRequest[]
   notificationLogs NotificationLog[]
+  applicationSubmissions ApplicationSubmission[]
 
   @@map("clients")
 }
@@ -141,17 +146,8 @@ model AdminUser {
 
   email        String   @unique
   passwordHash String
-  // owner | admin | staff (per-business team) | superadmin | platform_staff (Datacrux's own team)
   role         String   @default("admin")
-  // Can this login still be used at all - lets any admin account be
-  // disabled without resetting its password. Checked on every
-  // authenticated request via ActiveAccountGuard.
   active       Boolean  @default(true)
-  // A checklist of which sensitive platform actions this admin may
-  // perform without superadmin approval - only meaningful for role
-  // 'platform_staff' (e.g. {"suspendBusiness": true, "changePlan": false,
-  // "resetPassword": true, "extendTrial": false}). Ignored for every
-  // other role.
   permissions  Json     @default("{}")
   lastLoginAt  DateTime?
 
@@ -227,4 +223,21 @@ model NotificationLog {
   @@unique([clientId, type, periodKey])
   @@index([clientId])
   @@map("notification_logs")
+}
+
+model ApplicationSubmission {
+  id             String   @id @default(cuid())
+  clientId       String
+  client         Client   @relation(fields: [clientId], references: [id])
+
+  conversationId String?
+  // {[fieldId]: answerText} - keyed by the form field's stable id, not
+  // its label, so editing a field's label later never orphans old
+  // answers.
+  answers        Json     @default("{}")
+
+  createdAt      DateTime @default(now())
+
+  @@index([clientId])
+  @@map("application_submissions")
 }
