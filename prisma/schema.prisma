@@ -26,13 +26,10 @@ model Client {
   storeTagline  String?
   trackingConfig Json    @default("{}")
   needsApproval Boolean  @default(false)
-  // One standing application form - a title, optional description, and
-  // an ordered list of simple text fields (e.g. [{"id":"f1","label":
-  // "Full Name"}]). Empty fields array = no form configured, and AMARA
-  // never offers this capability to a business that hasn't set one up.
   applicationFormTitle       String?
   applicationFormDescription String?
   applicationFormFields      Json    @default("[]")
+  adCopyDailyLimit Int?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
@@ -45,6 +42,8 @@ model Client {
   handoverRequests HandoverRequest[]
   notificationLogs NotificationLog[]
   applicationSubmissions ApplicationSubmission[]
+  promoCodes    PromoCode[]
+  adCopyGenerations AdCopyGeneration[]
 
   @@map("clients")
 }
@@ -108,6 +107,7 @@ model Order {
   customerEmail  String?
   deliveryAddress String?
   scheduledAt    DateTime?
+  promoCodeUsed  String?
 
   items          OrderItem[]
 
@@ -231,13 +231,41 @@ model ApplicationSubmission {
   client         Client   @relation(fields: [clientId], references: [id])
 
   conversationId String?
-  // {[fieldId]: answerText} - keyed by the form field's stable id, not
-  // its label, so editing a field's label later never orphans old
-  // answers.
   answers        Json     @default("{}")
 
   createdAt      DateTime @default(now())
 
   @@index([clientId])
   @@map("application_submissions")
+}
+
+model PromoCode {
+  id              String   @id @default(cuid())
+  clientId        String
+  client          Client   @relation(fields: [clientId], references: [id])
+
+  code            String
+  discountPercent Decimal? @db.Decimal(5, 2)
+  discountAmount  Decimal? @db.Decimal(10, 2)
+  active          Boolean  @default(true)
+  maxUses         Int?
+  usedCount       Int      @default(0)
+  expiresAt       DateTime?
+
+  createdAt       DateTime @default(now())
+
+  @@unique([clientId, code])
+  @@index([clientId])
+  @@map("promo_codes")
+}
+
+model AdCopyGeneration {
+  id         String   @id @default(cuid())
+  clientId   String
+  client     Client   @relation(fields: [clientId], references: [id])
+
+  createdAt  DateTime @default(now())
+
+  @@index([clientId, createdAt])
+  @@map("ad_copy_generations")
 }

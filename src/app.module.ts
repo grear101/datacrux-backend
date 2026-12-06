@@ -24,6 +24,8 @@ import { StorefrontModule } from './storefront/storefront.module';
 import { TeamModule } from './team/team.module';
 import { PlatformStaffModule } from './platform-staff/platform-staff.module';
 import { ApplicationsModule } from './applications/applications.module';
+import { PromoCodesModule } from './promo-codes/promo-codes.module';
+import { AdCopyModule } from './ad-copy/ad-copy.module';
 
 @Module({
   imports: [
@@ -54,6 +56,8 @@ import { ApplicationsModule } from './applications/applications.module';
     TeamModule,
     PlatformStaffModule,
     ApplicationsModule,
+    PromoCodesModule,
+    AdCopyModule,
   ],
   controllers: [AppController],
   providers: [

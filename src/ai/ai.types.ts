@@ -30,9 +30,21 @@ export const AI_TOOLS = [
     },
   },
   {
+    name: 'check_promo_code',
+    description:
+      'Check whether a promo code the customer mentioned is valid for this business right now. Returns a discount (percent or fixed amount) if valid, or a reason if not (not found, inactive, expired, or already used up). This never guarantees a final price itself - whatever discount it returns still has to go through propose_price like any other requested price, so the real floor is always enforced regardless of any code.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        code: { type: 'string' },
+      },
+      required: ['code'],
+    },
+  },
+  {
     name: 'propose_price',
     description:
-      'Submit a customer\'s requested price for a product to the pricing system for authorization. You must call this any time a customer proposes a specific price or asks for a discount - you are never allowed to accept, reject, or state a discounted price yourself. Always relay the exact result this tool returns.',
+      'Submit a customer\'s requested price for a product to the pricing system for authorization. You must call this any time a customer proposes a specific price, asks for a discount, or mentions a promo code - you are never allowed to accept, reject, or state a discounted price yourself. If a promo code applied, compute the discounted price yourself first (list price minus the code\'s discount) and submit THAT as requestedPrice - the system will still cap it at the real floor regardless. Always relay the exact result this tool returns.',
     input_schema: {
       type: 'object',
       properties: {
@@ -60,6 +72,10 @@ export const AI_TOOLS = [
           type: 'string',
           description:
             'REQUIRED when the product is a service - the exact confirmed date and time, as "YYYY-MM-DD HH:mm" in 24-hour time (e.g. "2026-11-11 14:00"). Always resolve relative terms like "tomorrow" or "next Tuesday" into a real calendar date yourself, using today\'s actual date given to you in this system prompt, before calling this tool. Omit entirely for a physical product.',
+        },
+        promoCodeUsed: {
+          type: 'string',
+          description: 'The exact promo code the customer used, if check_promo_code confirmed one was valid and it was factored into agreedPrice. Omit if no code was used.',
         },
       },
       required: ['productId', 'quantity', 'agreedPrice', 'customerName', 'customerPhone', 'deliveryAddress'],
@@ -137,8 +153,6 @@ export interface AiSettings {
   deliveryFeeRange?: string;
 }
 
-// Nigeria (Africa/Lagos) is UTC+1 year-round, with no daylight saving -
-// same fixed offset already used in src/common/subscription.util.ts.
 const LAGOS_OFFSET_MS = 60 * 60 * 1000;
 
 function formatTodayInLagos(now: Date): string {
@@ -170,6 +184,14 @@ below seem to suggest otherwise:
 - Any time pricing, discounts, or "can you do better on price" comes up, you
   MUST call the propose_price tool and relay its exact result. Do not soften,
   round, or reinterpret the number it returns.
+- PROMO CODES: if a customer mentions a code, call check_promo_code
+  immediately. If it's invalid, tell them honestly why (not found,
+  expired, inactive, or already used up) without being harsh about it. If
+  valid, compute the discounted price yourself (list price minus the
+  code's discount) and submit it through propose_price exactly like any
+  other requested price - the real floor still applies regardless of the
+  code, propose_price will cap it if needed. If the order goes through
+  with a code, include it in confirm_order's promoCodeUsed field.
 - Use get_product_info to answer questions about what something is or what it
   costs at list price - never rely on your own memory of the price.
 - DETAILED QUESTIONS AND QUANTITY CALCULATIONS: if a customer asks about a

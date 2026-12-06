@@ -3,26 +3,24 @@ import { PrismaService } from '../prisma/prisma.service';
 import { NegotiationService } from '../negotiation/negotiation.service';
 import { CustomersService } from '../customers/customers.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { PromoCodesService } from '../promo-codes/promo-codes.service';
 
 export interface ConfirmOrderInput {
   clientId: string;
   conversationId?: string;
   productId: string;
   quantity: number;
-  agreedPrice: number; // whatever the AI/customer THINKS was agreed - never trusted directly
+  agreedPrice: number;
   customerName: string;
   customerPhone: string;
   deliveryAddress: string;
-  // Only meaningful for a service product - "YYYY-MM-DD HH:mm" as AMARA
-  // confirmed it with the customer. Parsed and stored as a real DateTime;
-  // if it's missing or unparseable, the order still goes through (never
-  // block a sale over this), it's just left blank.
   scheduledAt?: string;
+  promoCodeUsed?: string;
 }
 
 export interface OrderDateFilter {
-  startDate?: string; // YYYY-MM-DD, inclusive, interpreted as the start of that day
-  endDate?: string;   // YYYY-MM-DD, inclusive, interpreted as the end of that day
+  startDate?: string;
+  endDate?: string;
 }
 
 @Injectable()
@@ -32,14 +30,9 @@ export class OrdersService {
     private readonly negotiationService: NegotiationService,
     private readonly customersService: CustomersService,
     private readonly notificationsService: NotificationsService,
+    private readonly promoCodesService: PromoCodesService,
   ) {}
 
-  /**
-   * Lists orders for this business only, most recent first, optionally
-   * narrowed to a date range. Same tenant-isolation principle as
-   * everything else: scoped to clientId at the query level, never trusting
-   * anything other than the authenticated admin's own client.
-   */
   async findAll(clientId: string, filter: OrderDateFilter = {}) {
     const where: any = { clientId };
 
@@ -61,12 +54,6 @@ export class OrdersService {
   }
 
   async confirmOrder(input: ConfirmOrderInput) {
-    // The single most important line in this whole service: re-run the
-    // agreed price through the real Negotiation Engine one more time,
-    // right before creating anything. AMARA's (or the customer's) claim
-    // that "we agreed on X" is never taken at face value - if someone
-    // tried to talk the AI into confirming an order at a fake price, this
-    // catches it here, using the authoritative result instead.
     const negotiationResult = await this.negotiationService.evaluate({
       clientId: input.clientId,
       productId: input.productId,
@@ -88,9 +75,6 @@ export class OrdersService {
     const finalAmount = authoritativePrice * input.quantity;
     const discountTotal = subtotal - finalAmount;
 
-    // "YYYY-MM-DD HH:mm" from AMARA, parsed as Lagos local time (UTC+1).
-    // Never blocks the order if it's missing or doesn't parse - a booking
-    // with no clean scheduledAt just has nothing to remind about later.
     const scheduledAt = this.parseScheduledAt(input.scheduledAt);
 
     const order = await this.prisma.order.create({
@@ -101,6 +85,7 @@ export class OrdersService {
         customerPhone: input.customerPhone,
         deliveryAddress: input.deliveryAddress,
         scheduledAt,
+        promoCodeUsed: input.promoCodeUsed ?? null,
         subtotal,
         discountTotal,
         finalAmount,
@@ -118,12 +103,11 @@ export class OrdersService {
       },
     });
 
-    // This is the ONLY place a Customer record gets created/updated - the
-    // one moment we know for certain a real name and phone belong together,
-    // tied to an actual completed transaction. The returning-customer check
-    // earlier in the conversation only ever reads from what orders like
-    // this one have already built up.
     await this.customersService.recordOrder(input.clientId, input.customerPhone, input.customerName);
+
+    if (input.promoCodeUsed) {
+      await this.promoCodesService.recordUsage(input.clientId, input.promoCodeUsed);
+    }
 
     const client = await this.prisma.client.findUnique({ where: { id: input.clientId } });
     const whatsappLink = this.buildWhatsappLink(client?.whatsappNumber ?? null, {
@@ -155,12 +139,11 @@ export class OrdersService {
 
   private parseScheduledAt(value?: string): Date | null {
     if (!value) return null;
-    // "YYYY-MM-DD HH:mm" -> treat as Lagos local time (UTC+1 fixed, no DST).
     const match = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/.exec(value.trim());
     if (!match) return null;
     const [, year, month, day, hour, minute] = match;
     const utcMillis = Date.UTC(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute));
-    const parsed = new Date(utcMillis - 60 * 60 * 1000); // subtract the UTC+1 offset to get true UTC
+    const parsed = new Date(utcMillis - 60 * 60 * 1000);
     return isNaN(parsed.getTime()) ? null : parsed;
   }
 

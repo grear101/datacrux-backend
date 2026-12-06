@@ -8,6 +8,7 @@ import { HandoversService } from '../handovers/handovers.service';
 import { ProductsService } from '../products/products.service';
 import { ClientsService } from '../clients/clients.service';
 import { ApplicationsService } from '../applications/applications.service';
+import { PromoCodesService } from '../promo-codes/promo-codes.service';
 import { ChatMessage } from '../ai/ai.types';
 import { startOfMonthLagos, unavailableBody } from '../common/subscription.util';
 
@@ -36,6 +37,7 @@ export class ConversationService {
     private readonly productsService: ProductsService,
     private readonly clientsService: ClientsService,
     private readonly applicationsService: ApplicationsService,
+    private readonly promoCodesService: PromoCodesService,
   ) {}
 
   async sendMessage(params: {
@@ -196,6 +198,10 @@ export class ConversationService {
       };
     }
 
+    if (block.name === 'check_promo_code') {
+      return this.promoCodesService.validateCode(clientId, block.input.code);
+    }
+
     if (block.name === 'propose_price') {
       return this.negotiationService.evaluate({
         clientId,
@@ -216,6 +222,7 @@ export class ConversationService {
         customerPhone: block.input.customerPhone,
         deliveryAddress: block.input.deliveryAddress,
         scheduledAt: block.input.scheduledAt,
+        promoCodeUsed: block.input.promoCodeUsed,
       });
     }
 
