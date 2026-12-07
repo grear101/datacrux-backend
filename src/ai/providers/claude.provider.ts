@@ -12,6 +12,13 @@ export class ClaudeProvider implements AiProvider {
       throw new InternalServerErrorException('ANTHROPIC_API_KEY is not configured.');
     }
 
+    // Read from config rather than hardcoded. Claude Sonnet 4.5 (the
+    // previous value here) was fully retired by Anthropic on November
+    // 30, 2026 - this is exactly the kind of breakage that caused.
+    // Set ANTHROPIC_CHAT_MODEL on Railway to pin a specific version;
+    // defaults to a current supported model if left unset.
+    const model = this.config.get<string>('ANTHROPIC_CHAT_MODEL') ?? 'claude-sonnet-5-5';
+
     const response = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: {
@@ -20,7 +27,7 @@ export class ClaudeProvider implements AiProvider {
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify({
-        model: 'claude-sonnet-4-5',
+        model,
         max_tokens: 1024,
         system: systemPrompt,
         tools: AI_TOOLS,
